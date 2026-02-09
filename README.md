@@ -6,6 +6,10 @@ environments.  This terminal-centric system leverages
 "Vibe Coding"—a workflow that prioritizes flow state, low-friction 
 CLI interactions, and high-velocity software evolution.
 
+Vybz supports multiple LLM providers — **Google Gemini** and **Anthropic
+Claude** — via a pluggable provider abstraction. Switch between models with a
+single flag.
+
 This system is not a simple autocomplete plugin. It is a **Context Engine**
 that snapshots your local filesystem, injects it into specialized AI Personas
 (Agents), and enables stateful, multi-turn architectural discussions directly
@@ -32,7 +36,9 @@ in your terminal.
 ## Prerequisites
 
 *   **Python:** 3.11 or higher.
-*   **API Key:** Google Gemini API key (`GEMINI_API_KEY`).
+*   **API Key:** At least one of:
+    *   Google Gemini: `GEMINI_API_KEY`
+    *   Anthropic Claude: `ANTHROPIC_API_KEY`
 *   **OS:** POSIX-compliant (FreeBSD/Linux/macOS).
 *   **Terminal:** A modern terminal emulator. Vi and Tmux are recommended
     for optimal rendering.
@@ -52,10 +58,15 @@ in your terminal.
     pip install -e .
     ```
 
-3.  **Configure API Key:**
+3.  **Configure API Key(s):**
     ```bash
+    # For Google Gemini (default provider)
     export GEMINI_API_KEY="your-google-api-key-here"
+
+    # For Anthropic Claude
+    export ANTHROPIC_API_KEY="your-anthropic-api-key-here"
     ```
+    You can also place these in a `.env` file in the project root.
 
 ## Usage
 
@@ -98,6 +109,36 @@ Execute a single, fire-and-forget task. Useful for quick questions or scripting.
 ```bash
 # Syntax: vybz <agent> "Your instruction here"
 vybz senior-dev "Explain the factory pattern in Python"
+```
+
+### 3. Choosing a Provider
+
+By default, Vybz uses Google Gemini. To use Anthropic Claude instead, pass
+the `--provider` (or `-p`) flag:
+
+```bash
+# Interactive mode with Claude
+vybz -p claude senior-dev --codebase .
+
+# One-shot mode with Claude
+vybz -p claude junior-dev "Write a fizzbuzz in Rust"
+
+# Specify a particular Claude model
+vybz -p claude -m claude-opus-4-6 senior-dev
+```
+
+**Available providers and default models:**
+
+| Provider | Flag | Default Model | Env Var |
+|----------|------|---------------|---------|
+| Google Gemini | `--provider gemini` | `gemini-3-flash-preview` | `GEMINI_API_KEY` |
+| Anthropic Claude | `--provider claude` | `claude-sonnet-4-5-20250929` | `ANTHROPIC_API_KEY` |
+
+You can also set the provider in your config file (`~/.vybzrc`):
+
+```toml
+provider = "claude"
+model = "claude-sonnet-4-5-20250929"
 ```
 
 ### Context Injection (`--codebase`)
@@ -230,7 +271,8 @@ you can create a configuration file. Vybz looks for this file at startup.
 # ~/.vybzrc
 mode = "vi"               # Options: vi, emacs
 theme = "matrix"          # Options: default, matrix, dracula
-model = "gemini-3-pro-preview"
+provider = "gemini"       # Options: gemini, claude
+model = "gemini-3-flash-preview"
 ```
 
 **Precedence:**
@@ -256,6 +298,9 @@ vybz-commit
 
 # 3. (Optional) Provide context from an interaction log
 vybz-commit --log-file /tmp/vybz.log
+
+# 4. Use Claude instead of Gemini
+vybz-commit --provider claude
 ```
 
 ### Markdown Formatter (`vybz-fmt`)
@@ -312,8 +357,8 @@ pytest -v
 
 ### Testing Standards
 
-*   **Hermetic:** Tests never hit the live Google Gemini API. The client is
-    mocked globally in `tests/conftest.py`.
+*   **Hermetic:** Tests never hit live LLM APIs. The provider is mocked
+    globally in `tests/conftest.py`.
 *   **Isolation:** File I/O tests use the `tmp_path` fixture. Do not write to
     the local filesystem during tests.
 *   **Speed:** The suite is designed to execute in sub-second time.
