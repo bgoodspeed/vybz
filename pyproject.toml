@@ -20,6 +20,7 @@ dependencies = [
     "pytest>=7.0",
     "pytest-mock>=3.10",
     "google-genai>=1.57",  # Assuming v1.57+ syntax alignment
+    "anthropic>=0.39",
     "markdown-it-py>=3.0.0", 
     "python-dotenv",
     "pathspec>=0.11.0",

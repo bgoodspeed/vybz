@@ -9,7 +9,13 @@ theme = "matrix"
 # Options: vi, emacs
 mode = "vi"
 
-# Default Gemini Model
+# LLM Provider
+# Options: gemini, claude
+provider = "gemini"
+
+# Default Model (provider-specific)
+# Gemini: gemini-3-flash-preview
+# Claude: claude-sonnet-4-5-20250929
 model = "gemini-3-flash-preview"
 
 # Default Log File Path

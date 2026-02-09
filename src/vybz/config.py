@@ -20,7 +20,8 @@ ALLOWED_KEYS: Final[Set[str]] = {
     "model",
     "log_file",
     "agent",
-    "codebase"
+    "codebase",
+    "provider"
 }
 
 class ConfigLoader:

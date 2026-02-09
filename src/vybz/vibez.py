@@ -6,53 +6,33 @@ from vybz.context_engine import CodeBase
 import vybz.ui as ui
 from vybz.services.context import ContextAssembler
 from pathlib import Path
-from dotenv import load_dotenv
-from google import genai
-from google.genai import types
-from typing import List, Optional
+from typing import List, Optional, Any
 
-def configure_genai_client() -> None:
-    """
-    Load environment variables and configure the genai client.
+from vybz.provider import Provider
 
-    Raises:
-        ValueError: If the GEMINI_API_KEY environment variable is not set.
-    """
-    load_dotenv()
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise ValueError(
-            "GEMINI_API_KEY not found. Please set it in your .env file or "
-            "environment."
-        )
-    return genai.Client(api_key=api_key)
 
-def get_models(client: genai.Client) -> List[str]:
+def get_models(provider: Provider, client: Any) -> List[str]:
     """
-    Retrieves a list of model names that support the 'generateContent' method.
+    Retrieves a list of available model names from the provider.
 
     Args:
-        client (genai.Client): An initialized instance of the Google GenAI client.
+        provider: The LLM provider instance.
+        client: An initialized provider client.
 
     Returns:
-        List[str]: A list of strings containing the model identifiers (e.g., 'models/gemini-1.5-pro').
+        List[str]: A list of model identifiers.
 
     Raises:
-        RuntimeError: If the API call fails or the client is misconfigured.
+        RuntimeError: If the API call fails.
     """
     try:
-        model_list: List[str] = []
-        # Iterate through models returned by the SDK
-        for model in client.models.list():
-            # Filter for models that explicitly support content generation
-            if "generateContent" in model.supported_actions:
-                model_list.append(model.name)
-        return model_list
+        return provider.list_models(client)
     except Exception as e:
-        raise RuntimeError(f"Failed to fetch models from Gemini API: {str(e)}") from e
+        raise RuntimeError(f"Failed to fetch models: {str(e)}") from e
 
 def generate_and_continuous_log(
-    client: genai.Client,
+    provider: Provider,
+    client: Any,
     model_id: str,
     agent: Agent,
     intent: str,
@@ -60,12 +40,13 @@ def generate_and_continuous_log(
     log_file_path: str = "interaction_log.txt"
 ) -> str:
     """
-    Generates content via Google Gen AI SDK (v1.57), streams response to stdout,
+    Generates content via the provider, streams response to stdout,
     and continuously appends output to a specific log file with timestamps.
 
     Args:
-        client: Configured google.genai.Client instance.
-        model_id: Target model (e.g., 'gemini-2.0-flash-exp').
+        provider: The LLM provider instance.
+        client: Configured provider client instance.
+        model_id: Target model ID.
         agent: The Agent instance defining the persona.
         intent: User input prompt/intent.
         codebase: Optional CodeBase snapshot to inject into the LLM context.
@@ -119,27 +100,21 @@ def generate_and_continuous_log(
             # Write metadata header to log
             f.write(raw_header)
 
-            # Execute generation with streaming
-            response_stream = client.models.generate_content_stream(
+            # Execute generation with streaming via provider
+            for chunk_text in provider.generate_stream(
+                client=client,
                 model=model_id,
                 contents=intent,
-                config=types.GenerateContentConfig(
-                   response_mime_type="text/plain",
-                   system_instruction=sys_instructions
-                )
-            )
+                system_instruction=sys_instructions,
+            ):
+                # Echo to Standard Out via UI (Styled)
+                ui.stream_chunk(chunk_text)
 
+                # Append to Log File immediately
+                f.write(chunk_text)
 
-            for chunk in response_stream:
-                if chunk.text:
-                    # Echo to Standard Out via UI (Styled)
-                    ui.stream_chunk(chunk.text)
-
-                    # Append to Log File immediately
-                    f.write(chunk.text)
-
-                    # Accumulate for return
-                    full_response.append(chunk.text)
+                # Accumulate for return
+                full_response.append(chunk_text)
 
             # Trailing newline for log file readability
             f.write("\n")

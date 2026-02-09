@@ -15,6 +15,21 @@ src_path = Path(__file__).parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
 @pytest.fixture
+def mock_provider(mocker):
+    """
+    Mocks an LLM Provider to prevent actual API calls.
+    """
+    provider = mocker.Mock()
+    # Mock chat creation
+    mock_chat = mocker.Mock()
+    provider.create_chat.return_value = mock_chat
+    provider.send_message_stream.return_value = iter([])
+    provider.get_history.return_value = []
+    provider.list_models.return_value = ["test-model"]
+
+    return provider
+
+@pytest.fixture
 def mock_genai_client(mocker):
     """
     Mocks the Google GenAI Client to prevent actual API calls.
@@ -23,7 +38,7 @@ def mock_genai_client(mocker):
     # Mock the chat session creation
     mock_chat = mocker.Mock()
     mock_client.chats.create.return_value = mock_chat
-    
+
     return mock_client
 
 @pytest.fixture

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """
-Auto-Commit Generator utilizing Google Gemini 3.0.
+Auto-Commit Generator utilizing LLM providers.
 
 Analyzes staged git changes and optional context logs to generate
 professional, Conventional Commit messages.
 
 Usage:
-    export GEMINI_API_KEY="your_key"
+    export GEMINI_API_KEY="your_key"  # or ANTHROPIC_API_KEY for Claude
     # Generates message and opens git commit editor
     vybz-commit
-    
+
     # Just prints message to stdout
     vybz-commit --dry-run
+
+    # Use Claude instead of Gemini
+    vybz-commit --provider claude
 """
 
 import argparse
@@ -28,8 +31,7 @@ from dotenv import load_dotenv
 # Ensure we can import vybz modules even if running as a script
 sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 
-from google import genai
-from google.genai import types
+from vybz.provider import get_provider, DEFAULT_MODELS, Provider
 from vybz.squad import Squad
 from vybz.agent import Agent
 
@@ -37,7 +39,6 @@ from vybz.agent import Agent
 # Configuration & Constants
 # -----------------------------------------------------------------------------
 
-TARGET_MODEL = "gemini-3-flash-preview"
 TARGET_AGENT = "tech-writer"
 
 
@@ -50,7 +51,7 @@ class GitOperationError(Exception):
     pass
 
 
-class GenAIConfigurationError(Exception):
+class ProviderConfigurationError(Exception):
     """Raised when API keys or client configuration is invalid."""
     pass
 
@@ -131,33 +132,25 @@ class GitService:
             print("\nCommit operation aborted by user.", file=sys.stderr)
 
 
-class GeminiCommitAgent:
-    """Wrapper for the Google Gen AI SDK (v1.57+)."""
+class CommitAgent:
+    """Provider-agnostic commit message generator."""
 
-    def __init__(self, agent: Agent, api_key: Optional[str] = None) -> None:
-        """
-        Initialize the GenAI client with a specific persona.
-
-        Args:
-            agent: The Agent instance defining the persona (Tech Writer).
-            api_key: The Google API Key.
-        """
+    def __init__(self, agent: Agent, provider: Provider, api_key: Optional[str] = None) -> None:
         self.agent = agent
-        _key = api_key or os.getenv("GEMINI_API_KEY")
-        if not _key:
-            raise GenAIConfigurationError(
-                "GEMINI_API_KEY not found in environment."
-            )
+        self.provider = provider
+        try:
+            self.client = provider.create_client()
+        except ValueError as e:
+            raise ProviderConfigurationError(str(e))
 
-        self.client = genai.Client(api_key=_key)
-
-    def generate_message(self, diff: str, context: Optional[str]) -> str:
+    def generate_message(self, diff: str, context: Optional[str], model: str) -> str:
         """
         Generates a commit message using the LLM.
 
         Args:
             diff: The raw git diff.
             context: Optional string content of agent logs.
+            model: The model ID to use.
 
         Returns:
             str: The generated commit message.
@@ -175,23 +168,20 @@ class GeminiCommitAgent:
 
         raw_intent = "\n".join(parts)
 
-
         try:
             sys_instructions = self.agent.construct_agent_role_profile()
-            config = types.GenerateContentConfig(
-                temperature=0.2,
-                system_instruction=sys_instructions
-            )
-            response = self.client.models.generate_content(
-                model=TARGET_MODEL,
+            response_text = self.provider.generate(
+                client=self.client,
+                model=model,
                 contents=raw_intent,
-                config=config
+                system_instruction=sys_instructions,
+                temperature=0.2,
             )
 
-            if not response.text:
+            if not response_text:
                 return "Error: Empty response from model."
 
-            return response.text.strip()
+            return response_text.strip()
 
         except Exception as e:
             return f"Error generating commit message: {str(e)}"
@@ -215,8 +205,22 @@ def main() -> None:
         action="store_true",
         help="Print the message to stdout instead of opening git commit."
     )
+    parser.add_argument(
+        "--provider",
+        default="gemini",
+        help="LLM Provider (gemini or claude). Default: gemini"
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model ID. Default: provider-specific."
+    )
 
     args = parser.parse_args()
+
+    # Resolve model default based on provider
+    if args.model is None:
+        args.model = DEFAULT_MODELS.get(args.provider, DEFAULT_MODELS["gemini"])
 
     try:
         GitService.assert_git_repo()
@@ -243,17 +247,18 @@ def main() -> None:
             print(f"Error loading agent '{TARGET_AGENT}': {e}", file=sys.stderr)
             sys.exit(1)
 
-        agent = GeminiCommitAgent(agent=tech_writer)
+        provider = get_provider(args.provider)
+        agent = CommitAgent(agent=tech_writer, provider=provider)
 
         print("Analyzing changes...", file=sys.stderr)
-        commit_message = agent.generate_message(diff_text, context_content)
+        commit_message = agent.generate_message(diff_text, context_content, args.model)
 
         if args.dry_run:
             print(commit_message)
         else:
             GitService.commit(commit_message)
 
-    except (GitOperationError, GenAIConfigurationError) as e:
+    except (GitOperationError, ProviderConfigurationError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:

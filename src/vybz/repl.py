@@ -3,7 +3,7 @@ repl.py
 
 Handles the Interactive Read-Eval-Print Loop (REPL) for Vybz.
 Leverages prompt_toolkit for multi-line editing and custom keybindings.
-Connects to Google GenAI SDK for stateful chat.
+Connects to LLM providers via the provider abstraction for stateful chat.
 Supports multi-agent session switching, artifact auto-saving, and context hot-reloading.
 """
 
@@ -16,9 +16,6 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.enums import EditingMode
-
-from google import genai
-from google.genai import types
 
 from vybz.agent import Agent
 from vybz.context_engine import CodeBase
@@ -44,7 +41,6 @@ class ReplSession:
     ):
         log_path = log_file or Path("/tmp/vybz.log")
         self.logger = InteractionLogger(log_path)
-        #TODO import SessionManager rather than all the arguments
         self.session_manager = session_manager
 
         # State Tracking for Auto-Save
@@ -159,7 +155,6 @@ class ReplSession:
         Sends input to the model, streams the response, and logs the turn.
         """
         agent = self.session_manager.active_agent
-        chat = self.session_manager.active_chat
 
         # Log User Input
         self.logger.log_user_input(agent.name, text)
@@ -170,17 +165,10 @@ class ReplSession:
         full_response = []
 
         try:
-            # SDK Call: Stream Message using ACTIVE chat
-            if not chat:
-                ui.print_error("No active chat session.")
-                return
-
-            response_stream = chat.send_message_stream(text)
-
-            for chunk in response_stream:
-                if chunk.text:
-                    ui.stream_chunk(chunk.text)
-                    full_response.append(chunk.text)
+            # Stream via SessionManager (which delegates to provider)
+            for chunk_text in self.session_manager.send_message_stream(text):
+                ui.stream_chunk(chunk_text)
+                full_response.append(chunk_text)
 
             # Print newline after stream ends
             ui.console.print()
@@ -194,4 +182,3 @@ class ReplSession:
         except Exception as e:
             ui.print_error(f"Generation Error: {e}")
             self.logger.log_error(str(e))
-

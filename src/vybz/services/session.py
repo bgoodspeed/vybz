@@ -1,15 +1,14 @@
 """
 session.py
 
-Manages the lifecycle of GenAI Chat Sessions, Agent switching, and Context refreshing.
-Decoupled from the UI/REPL loop.
+Manages the lifecycle of Chat Sessions, Agent switching, and Context refreshing.
+Decoupled from the UI/REPL loop. Uses provider abstraction for LLM backends.
 """
 
 from pathlib import Path
-from typing import Dict, Any, Optional
-from google import genai
-from google.genai import types
+from typing import Dict, Any, Iterator, Optional
 
+from vybz.provider import Provider
 from vybz.agent import Agent
 from vybz.context_engine import CodeBase
 from vybz.squad import Squad
@@ -25,17 +24,19 @@ class SessionManager:
 
     def __init__(
         self,
-        client: genai.Client,
+        provider: Provider,
+        client: Any,
         model_id: str,
         initial_agent: Agent,
         codebase: Optional[CodeBase] = None
     ):
+        self.provider = provider
         self.client = client
         self.model_id = model_id
         self.codebase = codebase
         self.manual_context: Dict[str, str] = {}  # Filename -> Content
 
-        self.sessions: Dict[str, Any] = {}  # agent_id -> ChatSession
+        self.sessions: Dict[str, Any] = {}  # agent_id -> chat object
         self.active_agent: Agent = initial_agent
         self.active_chat: Any = None
 
@@ -50,17 +51,22 @@ class SessionManager:
         self.active_chat = self.sessions[agent.id]
 
     def _create_chat(self, agent: Agent, history: list = None) -> Any:
-        """Creates a new GenAI chat object with current context."""
+        """Creates a new chat object with current context via provider."""
         sys_instructions = ContextAssembler.build_system_instruction(agent, self.codebase, self.manual_context)
 
-        return self.client.chats.create(
+        return self.provider.create_chat(
+            client=self.client,
             model=self.model_id,
+            system_instruction=sys_instructions,
+            temperature=0.7,
             history=history,
-            config=types.GenerateContentConfig(
-                system_instruction=sys_instructions,
-                temperature=0.7
-            )
         )
+
+    def send_message_stream(self, text: str) -> Iterator[str]:
+        """Send a message to the active chat and yield text chunks."""
+        if not self.active_chat:
+            raise RuntimeError("No active chat session.")
+        return self.provider.send_message_stream(self.active_chat, text)
 
     def switch_agent(self, agent_name: str) -> Agent:
         """
@@ -74,13 +80,13 @@ class SessionManager:
     def load_file(self, path_str: str) -> str:
         """
         Reads a file and stores it in manual context.
-        
+
         Args:
             path_str: The filesystem path string.
-            
+
         Returns:
             str: The resolved path string for feedback.
-            
+
         Raises:
             FileNotFoundError: If file not found.
             IOError: If read fails.
@@ -88,7 +94,7 @@ class SessionManager:
         path = Path(path_str).resolve()
         if not path.is_file():
             raise FileNotFoundError(f"File not found: {path}")
-            
+
         self.manual_context[str(path)] = path.read_text(encoding="utf-8")
         return str(path)
 
@@ -104,11 +110,8 @@ class SessionManager:
         count = 0
         for agent_id, old_chat in list(self.sessions.items()):
             try:
-                # Extract history
-                try:
-                    history = old_chat.get_history()
-                except AttributeError:
-                    history = getattr(old_chat, "_history", [])
+                # Extract history via provider
+                history = self.provider.get_history(old_chat)
 
                 # Rebuild chat
                 agent = Squad.get_agent(agent_id)  # Reload agent def too

@@ -20,6 +20,7 @@ import vybz.config as config
 from vybz.context_engine import CodeBase
 from vybz.squad import Squad
 from vybz.services.session import SessionManager
+from vybz.provider import get_provider, DEFAULT_MODELS
 
 
 def _init_user_library() -> None:
@@ -90,9 +91,14 @@ def main() -> None:
 
     # Optional Arguments
     parser.add_argument(
+        "-p", "--provider",
+        default="gemini",
+        help="LLM Provider.\nOptions: gemini, claude\nDefault: gemini"
+    )
+    parser.add_argument(
         "-m", "--model",
-        default="gemini-3-flash-preview",
-        help="Target Gemini Model ID.\nDefault: gemini-3-flash-preview"
+        default=None,
+        help="Target Model ID.\nDefault: provider-specific (gemini-3-flash-preview / claude-sonnet-4-5-20250929)"
     )
     parser.add_argument(
         "-l", "--log-file",
@@ -135,6 +141,10 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    # Resolve model default based on provider
+    if args.model is None:
+        args.model = DEFAULT_MODELS.get(args.provider, DEFAULT_MODELS["gemini"])
+
     try:
         # 0. Configure UI Theme
         ui.set_theme(args.theme)
@@ -151,8 +161,9 @@ def main() -> None:
         lib_path = Path(args.library) if args.library else None
         Squad.initialize(custom_library_root=lib_path)
 
-        # 1. Initialize the Google GenAI Client
-        client = vibez.configure_genai_client()
+        # 1. Initialize the LLM Provider and Client
+        provider = get_provider(args.provider)
+        client = provider.create_client()
 
         # 2. Load the Agent
         try:
@@ -179,6 +190,7 @@ def main() -> None:
         if args.intent:
             # ---> ONE-SHOT MODE (Legacy)
             vibez.generate_and_continuous_log(
+                provider=provider,
                 client=client,
                 model_id=args.model,
                 agent=agent,
@@ -187,8 +199,14 @@ def main() -> None:
                 log_file_path=args.log_file
             )
         else:
-            # ---> INTERACTIVE MODE (Phase 2)
-            session_manager = SessionManager(client=client, model_id=args.model, initial_agent=agent, codebase=codebase)
+            # ---> INTERACTIVE MODE
+            session_manager = SessionManager(
+                provider=provider,
+                client=client,
+                model_id=args.model,
+                initial_agent=agent,
+                codebase=codebase
+            )
             session = repl.ReplSession(
                 session_manager,
                 log_file=Path(args.log_file),
@@ -209,4 +227,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
